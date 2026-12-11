@@ -1,0 +1,9 @@
+signal.retro.example.com {
+    @retro path /signal /healthz
+    handle @retro {
+        reverse_proxy 127.0.0.1:8787
+    }
+    handle {
+        respond 404
+    }
+}
