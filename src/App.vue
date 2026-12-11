@@ -365,8 +365,10 @@ function clear() {
       >
         <h2>Заявки на вход</h2>
         <div class="person" v-for="r in view.pending" :key="r.route">
-          <span>{{ r.name }}</span
-          ><button class="primary" @click="session.decide(r.route, true)">
+          <span>{{ r.name }}</span><button
+            class="primary"
+            @click="session.decide(r.route, true)"
+          >
             Принять</button
           ><button @click="session.decide(r.route, false)">Отклонить</button>
         </div>
