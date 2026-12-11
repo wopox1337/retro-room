@@ -1,0 +1,50 @@
+name: Browser capacity
+on:
+  push:
+    branches: [test/room-capacity]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  room:
+    name: ${{ matrix.people }} people (stock cap ${{ matrix.cap }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { people: 3, cap: 12 }
+          - { people: 6, cap: 12 }
+          - { people: 12, cap: 12 }
+          - { people: 16, cap: 16 }
+          - { people: 24, cap: 24 }
+    env:
+      RETRO_STRESS_PEOPLE: ${{ matrix.people }}
+      EXPERIMENTAL_CAP: ${{ matrix.cap }}
+      CHROMIUM_FLAGS: --disable-background-timer-throttling --disable-renderer-backgrounding --disable-backgrounding-occluded-windows
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Build isolated benchmark bundle
+        run: |
+          if [ "$EXPERIMENTAL_CAP" != 12 ]; then
+            sed -i "s/maxPeople = 12/maxPeople = $EXPERIMENTAL_CAP/" src/domain.ts
+            grep -q "maxPeople = $EXPERIMENTAL_CAP" src/domain.ts
+          fi
+          npm run build
+          sed -i 's/npm run dev -- --host 127.0.0.1 --strictPort/npm run preview -- --host 127.0.0.1 --port 5173 --strictPort/' playwright.config.ts
+      - run: npx playwright install --with-deps chromium
+      - name: Run real browser benchmark
+        run: |
+          cp benchmarks/capacity.ts tests/capacity.spec.ts
+          npm run test:e2e -- capacity.spec.ts --reporter=line
+      - uses: actions/upload-artifact@v6
+        if: failure()
+        with:
+          name: capacity-failure-${{ matrix.people }}
+          path: test-results/
