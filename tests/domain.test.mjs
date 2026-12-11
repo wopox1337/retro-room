@@ -140,3 +140,47 @@ test("proof domain separator and UTF-8 bytes are stable", () => {
     "726574726f2d726f6f6d3a76310a524f4f4d0a4e4f4e4345",
   );
 });
+
+test("Web Crypto verifies the fixed SPKI / P1363 relay proof vector", async () => {
+  const decode = (s) => Buffer.from(s, "base64url");
+  const spki = decode(
+    "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE3hyoqvyqy4w8vjZHYr7vEQmGzkj730cey25GPW__BZhYe3I2DVCuooNHAiPskijjlFQR6U1deC9MFEBg4FzD1Q",
+  );
+  const room = "JLIULap3GsqqRy_oZhNb8zLwpPRfijluABXLSyBqpeY";
+  const nonce = "ERERERERERERERERERERERERERERERERERERERERERE";
+  const signature = decode(
+    "NkzN3p2wuh2uwa2o6PCZywOFyEyhTUhRIHK32nHMg5JZqCQhQtzZD0tcQ7tdBe5SsgW8GOKsHzVKiD8x85h4mg",
+  );
+  assert.equal(
+    Buffer.from(await crypto.subtle.digest("SHA-256", spki)).toString(
+      "base64url",
+    ),
+    room,
+  );
+  const key = await crypto.subtle.importKey(
+    "spki",
+    spki,
+    { name: "ECDSA", namedCurve: "P-256" },
+    false,
+    ["verify"],
+  );
+  const algorithm = { name: "ECDSA", hash: "SHA-256" };
+  assert.equal(
+    await crypto.subtle.verify(
+      algorithm,
+      key,
+      signature,
+      signedBytes(room, nonce),
+    ),
+    true,
+  );
+  assert.equal(
+    await crypto.subtle.verify(
+      algorithm,
+      key,
+      signature,
+      signedBytes(room, nonce + "x"),
+    ),
+    false,
+  );
+});

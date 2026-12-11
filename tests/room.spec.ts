@@ -134,7 +134,7 @@ test("A1–A5: guest approval, concurrent edits, strokes, late snapshot, recover
       .filter({ hasText: "Долгий созвон" })
       .getByRole("button", { name: "Удалить", exact: true })
       .click();
-    await a.getByText(/^Штрихи /).click();
+    await a.locator("details.strokes > summary").click();
     await by(a, "Удалить штрих").click();
     for (const p of [h, a, b]) {
       await expect(p.getByTestId("revision")).toHaveText("Ревизия 7");
@@ -204,7 +204,7 @@ test("A1–A5: guest approval, concurrent edits, strokes, late snapshot, recover
       later.getByRole("heading", { name: "Комната закрыта." }),
     ).toBeVisible();
   } finally {
-    await Promise.all(contexts.map((c) => c.close()));
+    await Promise.allSettled(contexts.map((c) => c.close()));
   }
 });
 test("A5: host rejects invalid and unauthorized DataChannel commands; rate isolation", async ({
@@ -270,7 +270,7 @@ test("A5: host rejects invalid and unauthorized DataChannel commands; rate isola
     await write(b, "Что попробуем", "Связь второго гостя жива");
     await expect(h.getByTestId("revision")).toHaveText("Ревизия 2");
   } finally {
-    await Promise.all(contexts.map((context) => context.close()));
+    await Promise.allSettled(contexts.map((context) => context.close()));
   }
 });
 test("A7: one host and eleven simultaneous real WebRTC sessions", async ({
@@ -311,6 +311,6 @@ test("A7: one host and eleven simultaneous real WebRTC sessions", async ({
       await expect(p.getByRole("article")).toHaveCount(12);
     }
   } finally {
-    await Promise.all(contexts.map((c) => c.close()));
+    await Promise.allSettled(contexts.map((c) => c.close()));
   }
 });
