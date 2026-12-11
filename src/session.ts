@@ -247,9 +247,7 @@ export class Session {
       editable: true,
       me: data.actor,
       invite: this.localOnly ? "" : invitation(data.room),
-      status: this.localOnly
-        ? "Локальная доска"
-        : "Подключение к сигналингу…",
+      status: this.localOnly ? "Локальная доска" : "Подключение к сигналингу…",
       people: [data.actor],
     });
     if (!this.localOnly) this.connect();
