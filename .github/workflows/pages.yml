@@ -7,19 +7,14 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: retro-room-pages
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     if: github.repository == 'wopox1337/retro-room' || vars.PAGES_ENABLED == '1'
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -27,7 +22,6 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - uses: actions/configure-pages@v5
       - run: npm ci
       - name: Check and build public configuration
         run: |
@@ -41,8 +35,31 @@ jobs:
           VITE_RELAY_URL: ${{ vars.VITE_RELAY_URL }}
           VITE_ICE_SERVERS: ${{ vars.VITE_ICE_SERVERS }}
           VITE_TURN_ENDPOINT: ${{ vars.VITE_TURN_ENDPOINT }}
-      - uses: actions/upload-pages-artifact@v4
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist/
-      - uses: actions/deploy-pages@v4
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Wait for the published build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..10}; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts?name=github-pages" --jq '.artifacts | any(.name == "github-pages" and (.expired | not))' | grep -qx true; then
+              exit 0
+            fi
+            sleep 3
+          done
+          exit 1
+      - uses: actions/deploy-pages@v5
         id: deployment
