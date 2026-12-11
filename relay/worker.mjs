@@ -1,3 +1,4 @@
+/* global WebSocketPair */
 import { EventEmitter } from "node:events";
 import { DurableObject } from "cloudflare:workers";
 import { createProtocol } from "./protocol.mjs";
@@ -18,8 +19,9 @@ export default {
     if (path === "/healthz" && request.method === "GET")
       return new Response("ok\n", { headers: { "cache-control": "no-store" } });
     if (path !== "/signal") return new Response("Not found", { status: 404 });
-    if (!accepts(request, env))
+    if (!accepts(request, env)) {
       return new Response("Forbidden", { status: 403 });
+    }
     return env.SIGNAL.get(env.SIGNAL.idFromName("retro-room-v1")).fetch(request);
   },
 };
@@ -60,8 +62,9 @@ export class Signaling extends DurableObject {
     const socket = new Socket(local);
     local.accept();
     this.protocol.attach(socket);
-    if (!this.ticker)
+    if (!this.ticker) {
       this.ticker = setInterval(() => this.protocol.tick(), 15_000);
+    }
     local.addEventListener("message", ({ data }) => {
       if (
         typeof data !== "string" ||

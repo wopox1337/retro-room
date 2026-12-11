@@ -22,6 +22,15 @@
 
 Бесплатный сервис может засыпать после 15 минут без входящего трафика, а холодный старт может занять около минуты. Это годится для демо, но не гарантирует доступность в рабочей сети и не даёт TURN. [Условия Render Free](https://render.com/docs/free) · [WebSocket на Render](https://render.com/docs/websocket).
 
+### Вариант без привязки карты: Cloudflare Workers Free
+
+Можно использовать отдельный Worker с SQLite-backed Durable Object (план Workers Free). Он сохраняет маршруты сигналинга в памяти, не хранит карточки и не требует отдельной базы или изменения DNS. Узел по умолчанию доступен на `workers.dev`, если этот субдомен включён в аккаунте.
+
+1. В существующем аккаунте Cloudflare выбери план Workers Free. Создай Worker из этого репозитория через Workers Builds или выполни `npx --yes --package=wrangler@4.50.0 wrangler deploy` из корня репозитория после авторизации Wrangler.
+2. Проверь `ALLOWED_ORIGINS` в `wrangler.jsonc`. Используй точный HTTPS origin фронтенда, без подпути.
+3. Проверь `/healthz` и вход гостя по настоящей ссылке. Укажи `wss://<адрес-worker>/signal` как `VITE_RELAY_URL` и перезапусти Pages. TURN не входит в эту конфигурацию.
+4. Ограничения Free действуют на аккаунт; не включай платный план автоматически. [Документация Workers](https://developers.cloudflare.com/workers/platform/pricing/) · [WebSocket в Durable Objects](https://developers.cloudflare.com/durable-objects/examples/websocket-server/).
+
 ## 2. Собрать сайт
 
 Пример для GitHub Pages:
