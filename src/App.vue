@@ -20,6 +20,8 @@ import {
   type Stroke,
 } from "./domain.ts";
 import { Session, type View } from "./session.ts";
+import Icon from "./Icon.vue";
+import BoardPreview from "./BoardPreview.vue";
 
 const view = shallowRef<View>();
 const session = new Session((v) => (view.value = v));
@@ -29,6 +31,78 @@ const name = ref(""),
   notice = ref(""),
   tools = ref(false),
   marker = ref(false);
+const scheme = window.matchMedia("(prefers-color-scheme: dark)");
+function storedTheme(): string | null {
+  try {
+    return localStorage.getItem("retro-room:theme");
+  } catch {
+    return null;
+  }
+}
+const preferredTheme = ref(storedTheme());
+const deviceDark = ref(scheme.matches);
+const dark = computed(
+  () =>
+    preferredTheme.value === "dark" ||
+    (preferredTheme.value !== "light" && deviceDark.value),
+);
+const updateScheme = (event: MediaQueryListEvent) => {
+  deviceDark.value = event.matches;
+};
+watch(
+  dark,
+  (enabled) => {
+    document.documentElement.dataset.theme = enabled ? "dark" : "light";
+    queueDraw();
+  },
+  { immediate: false },
+);
+document.documentElement.dataset.theme = dark.value ? "dark" : "light";
+function toggleTheme() {
+  preferredTheme.value = dark.value ? "light" : "dark";
+  try {
+    localStorage.setItem("retro-room:theme", preferredTheme.value);
+  } catch {
+    /* Browser storage can be unavailable. */
+  }
+}
+const main = ref<HTMLElement>();
+const scrollArea = ref<HTMLDivElement>();
+const activeColumn = ref<Column>("good");
+function updateColumn() {
+  const area = scrollArea.value;
+  if (!area) return;
+  const center = area.getBoundingClientRect().left + area.clientWidth / 2;
+  const visible = columns.find((col) => {
+    const rect = document
+      .getElementById("column-" + col)
+      ?.getBoundingClientRect();
+    return !!rect && rect.left <= center && rect.right >= center;
+  });
+  if (visible) activeColumn.value = visible;
+}
+function jumpColumn(col: Column) {
+  const target = document.getElementById("column-" + col);
+  if (!target || !scrollArea.value) return;
+  activeColumn.value = col;
+  scrollArea.value.scrollTo({
+    left: target.offsetLeft,
+    behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+      ? "instant"
+      : "smooth",
+  });
+  target.querySelector("h2")?.focus({ preventScroll: true });
+}
+function skipToMain() {
+  main.value?.focus();
+}
+let editorTrigger: HTMLElement | undefined;
+function closeEditor() {
+  editor.value = undefined;
+  void nextTick(() => {
+    if (editorTrigger?.isConnected) editorTrigger.focus();
+  });
+}
 const editor = ref<{ id?: string; column: Column; text: string } | undefined>();
 const textarea = ref<HTMLTextAreaElement>(),
   canvas = ref<HTMLCanvasElement>();
@@ -51,9 +125,13 @@ const buckets = computed(
 );
 const own = (obj: { owner: string }) =>
   isHost.value || obj.owner === view.value?.me?.id;
-onMounted(() => void session.init());
+onMounted(() => {
+  scheme.addEventListener("change", updateScheme);
+  void session.init();
+});
 onUnmounted(() => {
   observer?.disconnect();
+  scheme.removeEventListener("change", updateScheme);
   cancelAnimationFrame(raf);
 });
 watch(canvas, (el) => {
@@ -94,6 +172,10 @@ async function copy() {
 async function open(col: Column, card?: Card) {
   if (editor.value?.text && !window.confirm("Заменить текущий черновик?"))
     return;
+  editorTrigger =
+    document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : undefined;
   editor.value = { id: card?.id, column: col, text: card?.text ?? "" };
   await nextTick();
   textarea.value?.focus();
@@ -113,8 +195,10 @@ async function save() {
             text: e.text,
           },
     );
-    if (ok && editor.value === e) editor.value = undefined;
-    else if (!ok) notice.value = "Не сохранено. Черновик остался в форме.";
+    if (ok && editor.value === e) {
+      notice.value = "";
+      closeEditor();
+    } else if (!ok) notice.value = "Не сохранено. Черновик остался в форме.";
   } finally {
     busy.value = false;
   }
@@ -159,8 +243,9 @@ function queueDraw() {
       if (s.length === 1) ctx.lineTo(s[0][0] * w + 0.1, s[0][1] * h);
       ctx.stroke();
     };
-    for (const s of board.value.strokes) line(s.points, "#5932ab");
-    line(draft.value, "#be4c31");
+    for (const s of board.value.strokes)
+      line(s.points, dark.value ? "#b6a8ff" : "#5932ab");
+    line(draft.value, dark.value ? "#ffa48f" : "#be4c31");
   });
 }
 function point(e: PointerEvent): Point {
@@ -238,42 +323,69 @@ function clear() {
 
 <template>
   <div class="shell" v-if="view">
+    <button class="skip-link" @click="skipToMain">К содержимому</button>
     <header class="top">
-      <a class="brand" :href="isHost ? undefined : '#'" @click.prevent>
-        <span class="logo" aria-hidden="true">R</span
-        ><span>Retro Room<small>Доска для ретроспектив</small></span>
-      </a>
-      <div class="connection" data-testid="status" role="status">
-        <span :class="{ live: view.signal || view.editable }"></span
-        >{{ view.status }}
+      <div class="brand">
+        <span class="logo"><Icon name="board" :size="22" /></span>
+        <span>Retro Room<small>Ретроспективы для команд</small></span>
+      </div>
+      <div class="header-actions">
+        <div class="connection" data-testid="status" role="status">
+          <span :class="{ live: view.signal || view.editable }"></span>
+          {{ view.status }}
+        </div>
+        <button
+          class="theme-switch"
+          type="button"
+          aria-label="Тёмная тема"
+          :aria-pressed="dark"
+          title="Переключить тему"
+          @click="toggleTheme"
+        >
+          <Icon :name="dark ? 'sun' : 'moon'" :size="18" />
+        </button>
       </div>
     </header>
     <p class="attention" role="alert" v-if="view.error">{{ view.error }}</p>
     <p class="notice" role="status" v-if="notice">{{ notice }}</p>
-    <main v-if="view.mode === 'home'" class="entry">
+    <main v-if="view.mode === 'home'" ref="main" tabindex="-1" class="entry">
       <div class="intro">
-        <span class="eyebrow">КОМАНДНОЕ РЕТРО</span>
+        <span class="eyebrow"
+          ><Icon name="spark" :size="14" />
+          {{ session.guestRoom ? "ПРИГЛАШЕНИЕ" : "КОМАНДНОЕ РЕТРО" }}</span
+        >
         <h1>
           {{
             session.guestRoom
               ? "Вас пригласили на ретро"
-              : "Обсудить прошлое. Выбрать следующий шаг."
+              : "Ретро, после которого есть план."
           }}
         </h1>
         <p>
           {{
             session.guestRoom
               ? "Введите имя. Ведущий подтвердит вашу заявку, после чего откроется общая доска."
-              : "Три колонки, стикеры и маркер. Данные доски остаются во вкладке ведущего, аккаунт не нужен."
+              : "Соберите мысли команды на одной доске: что получилось, что мешало и что попробуем дальше."
           }}
         </p>
+        <BoardPreview v-if="!session.guestRoom" />
       </div>
       <form class="entrycard" @submit.prevent="enter">
+        <span class="entry-glyph"
+          ><Icon :name="session.guestRoom ? 'people' : 'board'" :size="24"
+        /></span>
         <h2>
           {{
             session.guestRoom ? "Вход по приглашению" : "Начать ретроспективу"
           }}
         </h2>
+        <p class="form-copy">
+          {{
+            session.guestRoom
+              ? "Так ваше имя увидят остальные участники."
+              : "Представьтесь, затем отправьте команде ссылку."
+          }}
+        </p>
         <label for="display-name">Ваше имя</label
         ><input
           id="display-name"
@@ -288,13 +400,20 @@ function clear() {
           :disabled="busy || !validName(name)"
         >
           {{ session.guestRoom ? "Войти" : "Создать комнату" }}
+          <Icon name="arrow" :size="18" />
         </button>
-        <p class="muted">
-          Работает в браузере. Подключать корпоративный аккаунт не нужно.
+        <p class="muted form-foot">
+          <Icon name="lock" :size="16" /> Без регистрации и установки
         </p>
       </form>
     </main>
-    <main v-else-if="view.mode === 'closed'" class="waiting">
+    <main
+      v-else-if="view.mode === 'closed'"
+      ref="main"
+      tabindex="-1"
+      class="waiting"
+    >
+      <span class="entry-glyph"><Icon name="lock" /></span>
       <h1>{{ view.status }}</h1>
       <p v-if="session.guestRoom">
         Можно запросить новый вход, если комната ещё открыта.
@@ -309,20 +428,21 @@ function clear() {
       <button v-else @click="clear">Удалить локальную историю</button>
       <button v-if="!session.guestRoom" @click="reload">На главную</button>
     </main>
-    <main v-else-if="!visible" class="waiting">
+    <main v-else-if="!visible" ref="main" tabindex="-1" class="waiting">
+      <span class="entry-glyph"><Icon name="clock" /></span>
       <span class="eyebrow">КОМНАТА ОЖИДАНИЯ</span>
       <h1>{{ view.status }}</h1>
       <p>Содержимое доски появится после допуска ведущего.</p>
       <button @click="session.reconnectNow()">Повторить подключение</button>
     </main>
-    <main v-else class="workbench">
+    <main v-else ref="main" tabindex="-1" class="workbench">
       <div class="room-head">
         <div>
           <span class="eyebrow">ОБЩАЯ ДОСКА</span>
           <h1>Ретроспектива</h1>
-          <p class="muted">
-            <span data-testid="revision">Ревизия {{ board.rev }}</span
-            ><span v-if="view.ice"> · {{ view.ice }}</span>
+          <p class="room-meta">
+            <span data-testid="revision">Ревизия {{ board.rev }}</span>
+            <span v-if="view.ice">{{ view.ice }}</span>
           </p>
         </div>
         <div class="toolbar">
@@ -331,14 +451,22 @@ function clear() {
             :disabled="!canEdit"
             @click="marker = !marker"
           >
+            <Icon name="pen" :size="17" />
             {{ marker ? "Выключить маркер" : "Маркер" }}
           </button>
-          <button :aria-expanded="tools" @click="tools = !tools">
-            Участники · {{ view.people.length }}
+          <button
+            :aria-expanded="tools"
+            aria-controls="participant-panel"
+            @click="tools = !tools"
+          >
+            <Icon name="people" :size="17" /> Участники ·
+            {{ view.people.length }}
           </button>
-          <button v-if="isHost" @click="download">Экспорт Markdown</button>
+          <button v-if="isHost" @click="download">
+            <Icon name="download" :size="17" /> Экспорт Markdown
+          </button>
           <button class="primary" v-if="isHost" @click="copy">
-            Копировать приглашение
+            <Icon name="link" :size="17" /> Копировать приглашение
           </button>
         </div>
       </div>
@@ -373,7 +501,12 @@ function clear() {
           ><button @click="session.decide(r.route, false)">Отклонить</button>
         </div>
       </section>
-      <section v-if="tools" class="panel" aria-label="Участники комнаты">
+      <section
+        v-show="tools"
+        id="participant-panel"
+        class="panel participant-panel"
+        aria-label="Участники комнаты"
+      >
         <h2>Участники комнаты</h2>
         <div v-for="actor in view.people" :key="actor.id" class="person">
           <span>{{ actor.name }}<small v-if="actor.host">Ведущий</small></span
@@ -397,6 +530,7 @@ function clear() {
       <form
         v-if="editor"
         @submit.prevent="save"
+        @keydown.esc.prevent="closeEditor"
         class="panel edit"
         aria-label="Редактор карточки"
       >
@@ -412,28 +546,46 @@ function clear() {
           rows="3"
           placeholder="Что хотите обсудить?"
         ></textarea>
-        <div>
+        <div class="editor-actions">
+          <span class="muted character-count"
+            >{{ editor.text.length }} / 2000</span
+          >
           <button
             class="primary"
             :disabled="!canEdit || busy || !cardText(editor.text)"
           >
             Сохранить карточку
           </button>
-          <button type="button" @click="editor = undefined">Отмена</button>
+          <button type="button" @click="closeEditor">Отмена</button>
         </div>
       </form>
-      <div class="scroll-area">
+      <nav class="mobile-nav" aria-label="Перейти к колонке">
+        <button
+          v-for="col in columns"
+          :key="col"
+          type="button"
+          :class="col"
+          :aria-current="activeColumn === col ? 'true' : undefined"
+          @click="jumpColumn(col)"
+        >
+          <span class="color-dot"></span>{{ labels[col] }}
+        </button>
+      </nav>
+      <div class="scroll-area" ref="scrollArea" @scroll.passive="updateColumn">
         <div class="board">
           <section
             v-for="col in columns"
             :key="col"
+            :id="'column-' + col"
             :class="'column ' + col"
             @dragover.prevent
             @drop.prevent="drop(col)"
             :aria-label="labels[col]"
           >
             <div class="column-title">
-              <h2>{{ labels[col] }}</h2>
+              <h2 tabindex="-1">
+                <span class="color-dot"></span>{{ labels[col] }}
+              </h2>
               <span>{{ buckets[col].length }}</span>
             </div>
             <button
@@ -442,10 +594,11 @@ function clear() {
               @click="open(col)"
               :aria-label="'Добавить карточку: ' + labels[col]"
             >
-              ＋ Добавить карточку
+              <Icon name="plus" :size="17" /> Добавить карточку
             </button>
             <p v-if="!buckets[col].length" class="empty">
-              Пока пусто. Добавьте карточку, чтобы начать.
+              <Icon name="note" :size="21" /> Пока пусто. Добавьте первую
+              карточку.
             </p>
             <article
               class="card"
@@ -460,7 +613,12 @@ function clear() {
               @dragend="moving = undefined"
             >
               <p>{{ card.text }}</p>
-              <small>{{ card.name }}</small>
+              <small class="card-author"
+                ><span aria-hidden="true">{{
+                  [...card.name][0]?.toUpperCase()
+                }}</span
+                >{{ card.name }}</small
+              >
               <div class="card-actions" v-if="own(card)">
                 <button :disabled="!canEdit" @click="open(col, card)">
                   Изменить
@@ -526,6 +684,9 @@ function clear() {
         </div>
       </details>
     </main>
-    <footer>Retro Room · Доска хранится у ведущего</footer>
+    <footer>
+      <strong>Retro Room</strong
+      ><span><Icon name="lock" :size="14" /> Доска хранится у ведущего</span>
+    </footer>
   </div>
 </template>
