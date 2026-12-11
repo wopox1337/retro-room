@@ -16,7 +16,7 @@ concurrency:
 
 jobs:
   deploy:
-    if: vars.PAGES_ENABLED == '1'
+    if: github.repository == 'wopox1337/retro-room' || vars.PAGES_ENABLED == '1'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
@@ -31,6 +31,10 @@ jobs:
       - run: npm ci
       - name: Check and build public configuration
         run: |
+          if [ -z "$VITE_RELAY_URL" ]; then
+            VITE_LOCAL_DEMO=1 npm run build
+            exit 0
+          fi
           node -e "const u=new URL(process.env.VITE_RELAY_URL); if(u.protocol!=='wss:'||u.username||u.password||u.search||u.hash) throw Error('Expected a public WSS signaling URL without credentials')"
           npm run build
         env:
