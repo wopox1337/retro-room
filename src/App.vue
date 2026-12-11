@@ -310,7 +310,10 @@ function removeStroke(s: Stroke) {
   void session.command({ kind: "removeStroke", id: s.id });
 }
 function closeRoom() {
-  if (window.confirm("Закрыть комнату для всех?")) void session.closeRoom();
+  const message = session.localOnly
+    ? "Закрыть локальную доску?"
+    : "Закрыть комнату для всех?";
+  if (window.confirm(message)) void session.closeRoom();
 }
 function reload() {
   window.location.reload();
@@ -364,7 +367,9 @@ function clear() {
         <p>
           {{
             session.guestRoom
-              ? "Введите имя. Ведущий подтвердит вашу заявку, после чего откроется общая доска."
+              ? session.localOnly
+                ? "Это приглашение требует подключения к серверу сигналинга."
+                : "Введите имя. Ведущий подтвердит вашу заявку, после чего откроется общая доска."
               : "Соберите мысли команды на одной доске: что получилось, что мешало и что попробуем дальше."
           }}
         </p>
@@ -376,32 +381,49 @@ function clear() {
         /></span>
         <h2>
           {{
-            session.guestRoom ? "Вход по приглашению" : "Начать ретроспективу"
+            session.localOnly
+              ? "Публичное демо"
+              : session.guestRoom
+                ? "Вход по приглашению"
+                : "Начать ретроспективу"
           }}
         </h2>
-        <p class="form-copy">
+        <p class="form-copy" v-if="session.localOnly">
+          Доска работает в этом браузере. Гостевой вход недоступен: сервер
+          сигналинга пока не подключён.
+        </p>
+        <p v-else class="form-copy">
           {{
             session.guestRoom
               ? "Так ваше имя увидят остальные участники."
               : "Представьтесь, затем отправьте команде ссылку."
           }}
         </p>
-        <label for="display-name">Ваше имя</label
-        ><input
-          id="display-name"
-          v-model="name"
-          maxlength="40"
-          autocomplete="nickname"
-          placeholder="Например, Сергей"
-        />
-        <button
-          class="primary"
-          type="submit"
-          :disabled="busy || !validName(name)"
-        >
-          {{ session.guestRoom ? "Войти" : "Создать комнату" }}
-          <Icon name="arrow" :size="18" />
-        </button>
+        <template v-if="!session.localOnly || !session.guestRoom">
+          <label for="display-name">Ваше имя</label
+          ><input
+            id="display-name"
+            v-model="name"
+            maxlength="40"
+            autocomplete="nickname"
+            placeholder="Например, Сергей"
+          />
+          <button
+            class="primary"
+            type="submit"
+            :disabled="busy || !validName(name)"
+          >
+            {{
+              session.localOnly
+                ? "Открыть локальную доску"
+                : session.guestRoom
+                  ? "Войти"
+                  : "Создать комнату"
+            }}
+            <Icon name="arrow" :size="18" />
+          </button>
+        </template>
+        <a v-else href="./">Открыть демо без приглашения</a>
         <p class="muted form-foot">
           <Icon name="lock" :size="16" /> Без регистрации и установки
         </p>
@@ -465,12 +487,16 @@ function clear() {
           <button v-if="isHost" @click="download">
             <Icon name="download" :size="17" /> Экспорт Markdown
           </button>
-          <button class="primary" v-if="isHost" @click="copy">
+          <button
+            class="primary"
+            v-if="isHost && !session.localOnly"
+            @click="copy"
+          >
             <Icon name="link" :size="17" /> Копировать приглашение
           </button>
         </div>
       </div>
-      <label v-if="isHost" class="link"
+      <label v-if="isHost && !session.localOnly" class="link"
         ><span>Ссылка для гостей</span
         ><input
           aria-label="Ссылка для гостей"
@@ -524,7 +550,7 @@ function clear() {
           :disabled="!canEdit"
           @click="closeRoom"
         >
-          Закрыть комнату
+          {{ session.localOnly ? "Закрыть доску" : "Закрыть комнату" }}
         </button>
       </section>
       <form

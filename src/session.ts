@@ -138,6 +138,7 @@ export class Session {
     storagePaused: false,
   };
   room?: Room;
+  readonly localOnly = import.meta.env.VITE_LOCAL_DEMO === "1";
   guestRoom = inviteRoom(location.hash);
   private guestName = "";
   private member?: Member;
@@ -186,6 +187,7 @@ export class Session {
       this.error("Ссылка приглашения недействительна.");
     try {
       if (this.guestRoom) {
+        if (this.localOnly) return;
         this.member = await loadMember(this.guestRoom);
         if (this.member) await this.join(this.member.name);
         return;
@@ -244,14 +246,14 @@ export class Session {
       board: data.board,
       editable: true,
       me: data.actor,
-      invite: invitation(data.room),
-      status: "Подключение к сигналингу…",
+      invite: this.localOnly ? "" : invitation(data.room),
+      status: this.localOnly ? "Локальная доска" : "Подключение к сигналингу…",
       people: [data.actor],
     });
-    this.connect();
+    if (!this.localOnly) this.connect();
   }
   async join(value: string) {
-    if (!name(value) || !this.guestRoom || this.room) return;
+    if (this.localOnly || !name(value) || !this.guestRoom || this.room) return;
     this.guestName = value.trim();
     this.ending = false;
     this.update({
