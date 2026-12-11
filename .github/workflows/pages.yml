@@ -1,0 +1,44 @@
+name: Deploy GitHub Pages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: retro-room-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: vars.PAGES_ENABLED == '1'
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/configure-pages@v5
+      - run: npm ci
+      - name: Check and build public configuration
+        run: |
+          node -e "const u=new URL(process.env.VITE_RELAY_URL); if(u.protocol!=='wss:'||u.username||u.password||u.search||u.hash) throw Error('Expected a public WSS signaling URL without credentials')"
+          npm run build
+        env:
+          VITE_RELAY_URL: ${{ vars.VITE_RELAY_URL }}
+          VITE_ICE_SERVERS: ${{ vars.VITE_ICE_SERVERS }}
+          VITE_TURN_ENDPOINT: ${{ vars.VITE_TURN_ENDPOINT }}
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: dist/
+      - uses: actions/deploy-pages@v4
+        id: deployment
