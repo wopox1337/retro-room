@@ -55,6 +55,7 @@ test("active room: concurrent edits and complete replication", async ({ browser 
         await expect(guest.getByRole("article")).toHaveCount(10);
         approvals.push(Math.round(performance.now() - admit));
         guests.push(guest);
+        if (guests.length % 4 === 0 || guests.length === roomSize - 1) console.info("RETRO_JOIN " + (guests.length + 1));
       }
     }
     const active = [host, ...guests];
@@ -80,6 +81,7 @@ test("active room: concurrent edits and complete replication", async ({ browser 
       })));
       await Promise.all(active.map((page) => revision(page, 10 + (round + 1) * roomSize)));
       burst.push(Math.round(performance.now() - send));
+      console.info("RETRO_STAGE " + JSON.stringify({ people: roomSize, round: round + 1, syncMs: burst.at(-1), revision: 10 + (round + 1) * roomSize }));
     }
     const expected = [...Array.from({ length: 10 }, (_, i) => "Исходная " + i + " " + body), ...unique].sort();
     await Promise.all(active.map(async (page) => {

@@ -14,10 +14,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { people: 3, cap: 12 }
-          - { people: 6, cap: 12 }
           - { people: 12, cap: 12 }
-          - { people: 16, cap: 16 }
+          - { people: 20, cap: 20 }
           - { people: 24, cap: 24 }
     env:
       RETRO_STRESS_PEOPLE: ${{ matrix.people }}
@@ -42,6 +40,9 @@ jobs:
       - name: Run real browser benchmark
         run: |
           cp benchmarks/capacity.ts tests/capacity.spec.ts
+          (while sleep 5; do echo "RETRO_RESOURCES"; free -m; ps -C chrome-headless-shell -o rss= | awk '{sum += $1; n++} END {print "Chromium processes:", n, "sum RSS KiB:", sum}'; done) &
+          monitor=$!
+          trap 'kill "$monitor" 2>/dev/null || true' EXIT
           npm run test:e2e -- capacity.spec.ts --reporter=line
       - uses: actions/upload-artifact@v6
         if: failure()
