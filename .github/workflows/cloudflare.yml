@@ -1,0 +1,30 @@
+name: Cloudflare signaling
+on:
+  push:
+    branches: [feat/cloudflare-signaling]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  worker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - name: Test real WebRTC through the Cloudflare Worker runtime
+        run: |
+          npx --yes --package=wrangler@4.50.0 wrangler dev --ip 127.0.0.1 --port 8890 --var ALLOWED_ORIGINS:http://127.0.0.1:5173 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for _ in {1..120}; do
+            if curl -fsS http://127.0.0.1:8890/healthz; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8890/healthz
+          CI=1 VITE_RELAY_URL=ws://127.0.0.1:8890/signal npm run test:e2e -- room.spec.ts --grep 'A1–A5|A7'

@@ -1,0 +1,16 @@
+{
+  "name": "retro-room-signal",
+  "main": "relay/worker.mjs",
+  "compatibility_date": "2025-11-25",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": true,
+  "vars": {
+    "ALLOWED_ORIGINS": "https://wopox1337.github.io"
+  },
+  "durable_objects": {
+    "bindings": [{ "name": "SIGNAL", "class_name": "Signaling" }]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Signaling"] }
+  ]
+}
