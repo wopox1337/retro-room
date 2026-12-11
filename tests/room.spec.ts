@@ -4,13 +4,40 @@ import {
   type Browser,
   type BrowserContext,
   type Page,
+  type Locator,
 } from "@playwright/test";
 import { readFile } from "node:fs/promises";
-const by = (p: Page, name: string) =>
+const by = (p: Page | Locator, name: string) =>
   p.getByRole("button", { name, exact: true });
-async function open(browser: Browser, contexts: BrowserContext[], url: string) {
+async function open(
+  browser: Browser,
+  contexts: BrowserContext[],
+  url: string,
+  testChannel = false,
+) {
   const context = await browser.newContext({ acceptDownloads: true });
   contexts.push(context);
+  if (testChannel)
+    await context.addInitScript(() => {
+      const sent = RTCDataChannel.prototype.send;
+      RTCDataChannel.prototype.send = function (
+        this: RTCDataChannel,
+        data: string | Blob | ArrayBuffer | ArrayBufferView,
+      ) {
+        if (typeof data === "string" && data.includes('"t":"hello"')) {
+          (window as Window & { testChannel?: RTCDataChannel }).testChannel =
+            this;
+          this.addEventListener(
+            "close",
+            () => {
+              document.documentElement.dataset.testChannelClosed = "true";
+            },
+            { once: true },
+          );
+        }
+        Reflect.apply(sent, this, [data]);
+      };
+    });
   const page = await context.newPage();
   await page.goto(url);
   return page;
@@ -27,11 +54,13 @@ async function guest(
   contexts: BrowserContext[],
   h: Page,
   who: string,
+  testChannel = false,
 ) {
   const p = await open(
     browser,
     contexts,
     await h.getByLabel("Ссылка для гостей").inputValue(),
+    testChannel,
   );
   await p.getByLabel("Ваше имя").fill(who);
   await by(p, "Войти").click();
@@ -43,7 +72,7 @@ async function approve(h: Page, g: Page, who: string) {
     .getByRole("region", { name: "Заявки на вход" })
     .locator(".person")
     .filter({ hasText: who });
-  await by(row as unknown as Page, "Принять").click();
+  await by(row, "Принять").click();
   await expect(g.getByTestId("status")).toContainText("Подключено по WebRTC");
 }
 async function write(p: Page, col: string, value: string) {
@@ -178,6 +207,72 @@ test("A1–A5: guest approval, concurrent edits, strokes, late snapshot, recover
     await Promise.all(contexts.map((c) => c.close()));
   }
 });
+test("A5: host rejects invalid and unauthorized DataChannel commands; rate isolation", async ({
+  browser,
+}) => {
+  const contexts: BrowserContext[] = [];
+  try {
+    const h = await host(browser, contexts);
+    const a = await guest(browser, contexts, h, "Автор", true);
+    const b = await guest(browser, contexts, h, "Сосед");
+    await approve(h, a, "Автор");
+    await approve(h, b, "Сосед");
+    await write(b, "Что получилось", "Чужая карточка");
+    const testId = await a
+      .getByRole("article")
+      .filter({ hasText: "Чужая карточка" })
+      .getAttribute("data-testid");
+    if (!testId) throw Error("missing card identity");
+    await a.evaluate((id) => {
+      const dc = (window as Window & { testChannel?: RTCDataChannel })
+        .testChannel;
+      if (!dc) throw Error("not a real data channel");
+      dc.send(
+        JSON.stringify({
+          v: 1,
+          t: "command",
+          commandId: crypto.randomUUID(),
+          actor: { host: true },
+          command: { kind: "remove", id },
+        }),
+      );
+    }, testId.slice(5));
+    await expect(a.getByRole("alert")).toContainText(
+      "Можно менять только свои объекты.",
+    );
+    await expect(h.getByText("Чужая карточка", { exact: true })).toBeVisible();
+    await a.evaluate(() => {
+      const dc = (window as Window & { testChannel?: RTCDataChannel })
+        .testChannel!;
+      dc.send(
+        JSON.stringify({
+          v: 1,
+          t: "command",
+          commandId: crypto.randomUUID(),
+          command: {
+            kind: "move",
+            id: crypto.randomUUID(),
+            column: "not-a-column",
+          },
+        }),
+      );
+    });
+    await expect(a.getByRole("alert")).toContainText("Некорректная команда.");
+    await a.evaluate(() => {
+      const dc = (window as Window & { testChannel?: RTCDataChannel })
+        .testChannel!;
+      for (let i = 0; i < 32; i++) dc.send(JSON.stringify({ v: 1, t: "ping" }));
+    });
+    await expect(a.locator("html")).toHaveAttribute(
+      "data-test-channel-closed",
+      "true",
+    );
+    await write(b, "Что попробуем", "Связь второго гостя жива");
+    await expect(h.getByTestId("revision")).toHaveText("Ревизия 2");
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
 test("A7: one host and eleven simultaneous real WebRTC sessions", async ({
   browser,
 }) => {
@@ -189,19 +284,31 @@ test("A7: one host and eleven simultaneous real WebRTC sessions", async ({
       { length: 11 },
       (_, i) => "Гость " + String(i + 1).padStart(2, "0"),
     );
-    const guests = await Promise.all(
-      names.map((who) => guest(browser, contexts, h, who)),
-    );
-    for (let i = 0; i < 11; i++) await approve(h, guests[i], names[i]);
+    const first = await guest(browser, contexts, h, names[0]);
+    await approve(h, first, names[0]);
+    await write(first, "Что получилось", "Начальная карточка");
+    await draw(first);
+    const guests = [
+      first,
+      ...(await Promise.all(
+        names.slice(1).map((who) => guest(browser, contexts, h, who)),
+      )),
+    ];
+    for (let i = 1; i < 11; i++) {
+      await approve(h, guests[i], names[i]);
+      await expect(
+        guests[i].getByText("Начальная карточка", { exact: true }),
+      ).toBeVisible();
+      await expect(guests[i].getByTestId("stroke-count")).toHaveText("1");
+    }
     await Promise.all(
       guests.map((p, i) =>
         write(p, "Что попробуем", "Идея " + String(i + 1).padStart(2, "0")),
       ),
     );
-    await draw(guests[0]);
     for (const p of [h, ...guests]) {
-      await expect(p.getByTestId("revision")).toHaveText("Ревизия 12");
-      await expect(p.getByRole("article")).toHaveCount(11);
+      await expect(p.getByTestId("revision")).toHaveText("Ревизия 13");
+      await expect(p.getByRole("article")).toHaveCount(12);
     }
   } finally {
     await Promise.all(contexts.map((c) => c.close()));

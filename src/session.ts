@@ -94,7 +94,29 @@ export const inviteRoom = (hash: string) =>
   /^#v1\.[A-Za-z0-9_-]{43}$/.test(hash) ? hash.slice(4) : "";
 const invitation = (room: string) =>
   location.origin + location.pathname + "#v1." + room;
-const plain = (m: Packet) => JSON.parse(JSON.stringify(m)) as Packet;
+function canonical(cmd: Command): Command {
+  const { id } = cmd;
+  switch (cmd.kind) {
+    case "add":
+      return { kind: cmd.kind, id, column: cmd.column, text: cmd.text };
+    case "update":
+      return { kind: cmd.kind, id, text: cmd.text };
+    case "move":
+      return { kind: cmd.kind, id, column: cmd.column };
+    case "remove":
+    case "removeStroke":
+      return { kind: cmd.kind, id };
+    case "addStroke":
+      return {
+        kind: cmd.kind,
+        id,
+        points: cmd.points.map(([x, y]) => [
+          Math.round(x * 1e4) / 1e4,
+          Math.round(y * 1e4) / 1e4,
+        ]),
+      };
+  }
+}
 const validActor = (a: unknown): a is Actor =>
   object(a) &&
   uuid(a.id) &&
@@ -644,7 +666,10 @@ export class Session {
       if (++r.strikes >= 4) r.peer.close();
       else
         r.peer.send(
-          frame("rejected", { commandId: m?.commandId, code: "busy" }),
+          frame("rejected", {
+            commandId: uuid(m?.commandId) ? m.commandId : undefined,
+            code: "busy",
+          }),
         );
       return;
     }
@@ -681,7 +706,12 @@ export class Session {
       void this.commit(r.actor, m.commandId, m.command, r);
       return;
     }
-    r.peer.send(frame("rejected", { commandId: m.commandId, code: "invalid" }));
+    r.peer.send(
+      frame("rejected", {
+        commandId: uuid(m.commandId) ? m.commandId : undefined,
+        code: "invalid",
+      }),
+    );
   }
   private async commit(
     actor: Actor,
@@ -691,13 +721,10 @@ export class Session {
   ) {
     if (!this.room) return false;
     const room = this.room;
+    const cleaned = canonical(command);
     return room.serial(async () => {
       try {
-        const outcome = await room.apply(
-          actor,
-          commandId,
-          plain(command) as Command,
-        );
+        const outcome = await room.apply(actor, commandId, cleaned);
         if (outcome.duplicate) {
           remote?.peer.send(
             frame("applied", {
@@ -716,7 +743,7 @@ export class Session {
                 commandId,
                 rev: outcome.revision,
                 actor: { id: actor.id, name: actor.name, host: !!actor.host },
-                command,
+                command: cleaned,
               }),
             );
         return true;
@@ -724,7 +751,7 @@ export class Session {
         const code = errorCode(e);
         remote?.peer.send(frame("rejected", { commandId, code }));
         if (!remote || code === "storage") this.error(code);
-        if (room.paused) this.update({ editable: false, storagePaused: true });
+        if (room.paused) this.pauseStorage();
         return false;
       }
     });
@@ -764,6 +791,13 @@ export class Session {
     }
     this.lastPong = Date.now();
     if (m.t === "pong") return;
+    if (m.t === "storagePaused") {
+      this.update({
+        editable: false,
+        status: "Ведущий восстанавливает локальное хранилище.",
+      });
+      return;
+    }
     if (
       m.t === "welcome" &&
       object(m.member) &&
@@ -969,7 +1003,7 @@ export class Session {
       });
     } catch (e) {
       this.error(errorCode(e));
-      if (room.paused) this.update({ editable: false, storagePaused: true });
+      if (room.paused) this.pauseStorage();
     }
   }
   async closeRoom() {
@@ -997,7 +1031,7 @@ export class Session {
       });
     } catch (e) {
       this.error(errorCode(e));
-      if (room.paused) this.update({ editable: false, storagePaused: true });
+      if (room.paused) this.pauseStorage();
     }
   }
   async clear() {
@@ -1009,11 +1043,21 @@ export class Session {
       this.error(errorCode(e));
     }
   }
+  private pauseStorage() {
+    if (this.view.storagePaused) return;
+    this.update({ editable: false, storagePaused: true });
+    for (const record of this.hostPeers.values())
+      if (record.actor) record.peer.send(frame("storagePaused"));
+  }
   async recoverStorage() {
     if (!this.room) return;
     try {
       const room = this.room;
-      await room.serial(() => room.recover());
+      await room.serial(async () => {
+        await room.recover();
+        for (const record of this.hostPeers.values())
+          if (record.actor) this.snapshot(record.peer);
+      });
       this.update({ editable: true, storagePaused: false, error: "" });
     } catch (e) {
       this.error(errorCode(e));

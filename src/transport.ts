@@ -79,6 +79,9 @@ export class Peer {
   private remoteIce: RTCIceCandidateInit[] = [];
   private iceReady = false;
   private closed = false;
+  private outbound: { data: string; size: number; snapshot: boolean }[] = [];
+  private queuedBytes = 0;
+  private queuedOrdinaryBytes = 0;
   private timer: ReturnType<typeof setTimeout>;
   constructor(
     public readonly route: string,
@@ -113,12 +116,17 @@ export class Peer {
       return;
     }
     this.dc = channel;
-    channel.onopen = () => {
+    channel.bufferedAmountLowThreshold = 64 * 1024;
+    channel.onbufferedamountlow = () => this.drain();
+    const opened = () => {
+      if (this.ready || this.closed) return;
       this.ready = true;
       clearTimeout(this.timer);
       this.callbacks.open();
       this.emit("done");
     };
+    channel.onopen = opened;
+    if (channel.readyState === "open") queueMicrotask(opened);
     channel.onclose = channel.onerror = () => this.close();
     channel.onmessage = (e) => this.callbacks.message(decode(e.data));
   }
@@ -155,20 +163,34 @@ export class Peer {
   }
   send(value: Packet, snapshot = false) {
     const data = JSON.stringify(value);
+    const size = bytes(data);
     if (this.closed || this.dc?.readyState !== "open") return false;
     if (
-      bytes(data) > maxMessage ||
-      this.dc.bufferedAmount > (snapshot ? 6 * 1024 * 1024 : 256 * 1024)
+      size > maxMessage ||
+      this.queuedBytes + size > 6 * 1024 * 1024 ||
+      (!snapshot && this.queuedOrdinaryBytes + size > 256 * 1024)
     ) {
       this.close();
       return false;
     }
+    this.outbound.push({ data, size, snapshot });
+    this.queuedBytes += size;
+    if (!snapshot) this.queuedOrdinaryBytes += size;
+    this.drain();
+    return !this.closed;
+  }
+  private drain() {
+    const dc = this.dc;
+    if (this.closed || dc?.readyState !== "open") return;
     try {
-      this.dc.send(data);
-      return true;
+      while (this.outbound.length && dc.bufferedAmount <= 128 * 1024) {
+        const next = this.outbound.shift()!;
+        this.queuedBytes -= next.size;
+        if (!next.snapshot) this.queuedOrdinaryBytes -= next.size;
+        dc.send(next.data);
+      }
     } catch {
       this.close();
-      return false;
     }
   }
   async path() {
@@ -195,6 +217,7 @@ export class Peer {
     this.closed = true;
     this.ready = false;
     clearTimeout(this.timer);
+    this.outbound.length = 0;
     this.dc?.close();
     this.pc.close();
     this.callbacks.close();
