@@ -1,0 +1,16 @@
+services:
+  - type: web
+    name: retro-room-signal
+    runtime: node
+    plan: free
+    numInstances: 1
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run relay
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
+      - key: HOST
+        value: 0.0.0.0
+      - key: ALLOWED_ORIGINS
+        sync: false

@@ -23,6 +23,42 @@ jobs:
       - run: npm test
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
+      - name: Verify relay-only WebRTC on isolated coturn
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y coturn
+          export RETRO_TEST_TURN_IP=$(hostname -I | awk '{print $1}')
+          export RETRO_TEST_TURN_SECRET=$(openssl rand -hex 32)
+          test -n "$RETRO_TEST_TURN_IP" && test -n "$RETRO_TEST_TURN_SECRET"
+          conf=$(mktemp)
+          chmod 600 "$conf"
+          cat > "$conf" <<CONF
+          listening-ip=$RETRO_TEST_TURN_IP
+          relay-ip=$RETRO_TEST_TURN_IP
+          listening-port=3479
+          min-port=49180
+          max-port=49210
+          realm=retro.test
+          use-auth-secret
+          static-auth-secret=$RETRO_TEST_TURN_SECRET
+          no-cli
+          no-tls
+          no-dtls
+          no-multicast-peers
+          relay-threads=1
+          userdb=$RUNNER_TEMP/retro-turn.db
+          pidfile=$RUNNER_TEMP/retro-turn.pid
+          CONF
+          turnserver -c "$conf" --log-file=stdout > "$RUNNER_TEMP/retro-turn.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; rm -f "$conf"' EXIT
+          for _ in {1..20}; do
+            if ss -lunH | grep -q ':3479 '; then break; fi
+            sleep .2
+          done
+          kill -0 "$pid"
+          VITE_TURN_ENDPOINT=/turn-test VITE_ICE_POLICY=relay npm run test:e2e -- turn.spec.ts
       - run: npm run build
       - uses: actions/upload-artifact@v6
         with:
