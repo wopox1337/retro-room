@@ -16,3 +16,5 @@
 Дополнительно: lint, Prettier, проверка типов, 8 unit/relay-тестов и сборка `dist/`.
 
 Результаты автоматической проверки: [GitHub Actions, CI #5](https://github.com/wopox1337/retro-room/actions/runs/48816815329), код `073f941`: 3 браузерных сценария плюс отдельный TURN-тест. [Артефакт сборки](https://github.com/wopox1337/retro-room/actions/runs/48816815329/artifacts/16539926288).
+
+Отдельная проверка предела: [стресс-тест и расчёт вместимости](CAPACITY.md).
